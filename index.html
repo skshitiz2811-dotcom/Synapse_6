@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>City 311 Dashboard</title>
+  <title>City 311 Operations Triage Dashboard</title>
   <link rel="stylesheet" href="style.css">
   <script type="module" src="board.js"></script>
 </head>
@@ -14,45 +14,157 @@
         <h1>City 311 Dashboard</h1>
         <p id="source-name">NYC service requests</p>
       </div>
-      <label for="upload" class="file-button">
-        Open CSV
-        <input id="upload" type="file" accept=".csv,text/csv">
-      </label>
+      <div class="header-actions">
+        <button id="export-csv" type="button" class="secondary-btn">Export filtered CSV</button>
+        <label for="upload" class="file-button">
+          Open CSV
+          <input id="upload" type="file" accept=".csv,text/csv">
+        </label>
+      </div>
     </div>
   </header>
+
   <main class="wrap">
+    <!-- Ask the Sheet (Pure JS rule-based query bar, no external AI API) -->
+    <section class="panel ask-panel" aria-label="Ask the sheet">
+      <form id="ask-form" class="ask-row">
+        <label for="ask-input" class="sr-only">Ask the sheet</label>
+        <input id="ask-input" type="text" placeholder='Ask the sheet without dropdowns — e.g. "open HPD in Brooklyn", "oldest Queens", "closed noise"' autocomplete="off">
+        <button type="submit" class="primary-btn">Run query</button>
+      </form>
+      <div class="ask-meta">
+        <div class="chip-group">
+          <span>Try:</span>
+          <button type="button" class="ask-chip" data-query="open HPD">Open HPD</button>
+          <button type="button" class="ask-chip" data-query="oldest open">Oldest open cases</button>
+          <button type="button" class="ask-chip" data-query="Brooklyn">Brooklyn only</button>
+          <button type="button" class="ask-chip" data-query="reset">Reset all</button>
+        </div>
+        <span id="ask-feedback" role="status"></span>
+      </div>
+    </section>
+
+    <!-- Morning Shift Brief -->
+    <section class="brief-grid" aria-label="Morning shift triage brief">
+      <article class="panel brief-card brief-volume">
+        <div class="brief-tag">Morning Shift · Volume Hotspot</div>
+        <h2 id="brief-hotspot-title">Analyzing extract…</h2>
+        <p id="brief-hotspot-desc">Loading highest-concentration borough and recurring issue.</p>
+        <button id="brief-hotspot-btn" type="button" class="brief-btn">Inspect hotspot records →</button>
+      </article>
+      <article class="panel brief-card brief-aging">
+        <div class="brief-tag">Morning Shift · Oldest Unresolved Desk</div>
+        <h2 id="brief-aging-title">Analyzing open backlog…</h2>
+        <p id="brief-aging-desc">Checking agencies with unresolved cases still open.</p>
+        <button id="brief-aging-btn" type="button" class="brief-btn">Inspect aging open cases →</button>
+      </article>
+    </section>
+
+    <!-- Dropdown Filters -->
     <form id="filters" aria-label="Request filters">
       <label>Borough<select id="borough"></select></label>
       <label>Problem<select id="problem"></select></label>
+      <label>Agency<select id="agency"></select></label>
+      <label>Status
+        <select id="status-filter">
+          <option value="">All statuses</option>
+          <option value="open">Open / Unresolved only</option>
+          <option value="closed">Closed only</option>
+        </select>
+      </label>
+      <label>Date<select id="day-filter"></select></label>
       <button type="reset">Clear filters</button>
     </form>
+
     <p id="status" role="status">Loading the request sample…</p>
+
+    <!-- 4 KPI Cards -->
     <section class="totals" aria-label="Request figures">
-      <article><span>Matching requests</span><strong id="count">—</strong></article>
-      <article><span>Average time to close</span><strong id="elapsed">—</strong></article>
+      <article>
+        <span>Matching requests</span>
+        <strong id="count">—</strong>
+        <small id="count-sub">Within current view</small>
+      </article>
+      <article>
+        <span>Still open (unresolved)</span>
+        <strong id="open-count">—</strong>
+        <small id="open-sub">Blank closed date</small>
+      </article>
+      <article>
+        <span>Avg close time (closed)</span>
+        <strong id="elapsed">—</strong>
+        <small id="elapsed-sub">Excludes open requests</small>
+      </article>
+      <article>
+        <span>Median close time</span>
+        <strong id="median-elapsed">—</strong>
+        <small id="median-sub">50th percentile</small>
+      </article>
     </section>
+
+    <!-- Primary Charts -->
     <div class="charts">
       <section class="panel">
-        <h2>Requests by borough</h2>
+        <div class="panel-head">
+          <h2>Requests by borough</h2>
+          <span class="hint">Click a bar to filter · Zero-based scale</span>
+        </div>
         <div id="borough-chart"></div>
       </section>
       <section class="panel">
-        <h2>Requests by day</h2>
+        <div class="panel-head">
+          <h2>Requests by day</h2>
+          <span class="hint">Click a date bar to filter</span>
+        </div>
+        <p id="day-callout" class="callout"></p>
         <div id="day-chart"></div>
       </section>
     </div>
+
+    <!-- Aging Open Desks + Fair 2-Borough Comparison -->
+    <div class="charts">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Open backlog aging by desk</h2>
+          <span class="hint">Click an agency to inspect open cases</span>
+        </div>
+        <div class="legend">
+          <span><i class="dot dot-fresh"></i>&lt; 24h</span>
+          <span><i class="dot dot-mid"></i>1–7 days</span>
+          <span><i class="dot dot-old"></i>7+ days</span>
+        </div>
+        <div id="agency-chart"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Fair borough comparison (same scale)</h2>
+          <span class="hint">Side-by-side volume &amp; backlog</span>
+        </div>
+        <div class="compare-controls">
+          <label>Borough A<select id="compare-a"></select></label>
+          <label>Borough B<select id="compare-b"></select></label>
+        </div>
+        <div id="compare-view"></div>
+      </section>
+    </div>
+
+    <!-- Request Log Table -->
     <section class="panel request-panel">
       <div class="table-heading">
-        <h2>Request log</h2>
+        <h2>Request log (Traceable records)</h2>
         <span id="page-label"></span>
       </div>
       <div class="table-scroll" tabindex="0" aria-label="Request log table">
         <table>
           <thead><tr>
-            <th scope="col">Request</th><th scope="col" aria-sort="descending"><button type="button" data-sort="createdStamp">Created</button></th>
-            <th scope="col">Problem</th><th scope="col">Borough</th>
-            <th scope="col">Agency</th><th scope="col"><button type="button" data-sort="status">Status</button></th>
-            <th scope="col"><button type="button" data-sort="elapsed">Close time</button></th>
+            <th scope="col">Request</th>
+            <th scope="col" aria-sort="descending"><button type="button" data-sort="createdStamp">Created</button></th>
+            <th scope="col"><button type="button" data-sort="problem">Problem</button></th>
+            <th scope="col"><button type="button" data-sort="borough">Borough</button></th>
+            <th scope="col"><button type="button" data-sort="agency">Agency</button></th>
+            <th scope="col"><button type="button" data-sort="status">Status</button></th>
+            <th scope="col"><button type="button" data-sort="durationSort">Close time / Open age</button></th>
           </tr></thead>
           <tbody id="requests"></tbody>
         </table>
@@ -62,7 +174,14 @@
         <button id="next" type="button">Next</button>
       </nav>
     </section>
-    <footer><a href="DATA_SOURCE.md">Data source</a></footer>
+
+    <!-- Data Scope & Limitations -->
+    <footer class="scope-footer">
+      <div>
+        <strong>Sample scope &amp; limits:</strong> Default extract covers the first 2,000 requests from four August dates (4, 12, 21, 30 Aug) without street coordinates; open-case age is measured up to the latest timestamp in the loaded file.
+      </div>
+      <a href="DATA_SOURCE.md">Data source details</a>
+    </footer>
   </main>
 </body>
 </html>
