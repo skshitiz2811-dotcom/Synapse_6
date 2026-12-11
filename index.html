@@ -1,22 +1,69 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>City 311 Operations Triage Dashboard</title>
+  <title>CivicPulse 311 · City Operations Triage Dashboard</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <link rel="stylesheet" href="style.css">
   <script type="module" src="board.js"></script>
 </head>
 <body>
+  <!-- Subtle ambient glass backdrop -->
+  <div class="ambient-bg" aria-hidden="true">
+    <span class="orb orb-1"></span>
+    <span class="orb orb-2"></span>
+    <span class="orb orb-3"></span>
+  </div>
+
+  <!-- Drag & Drop CSV Overlay -->
+  <div id="drop-overlay" class="drop-overlay" hidden>
+    <div class="drop-card glass">
+      <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+        <polyline points="17 8 12 3 7 8"/>
+        <line x1="12" y1="3" x2="12" y2="15"/>
+      </svg>
+      <h2>Drop 311 CSV Extract Here</h2>
+      <p>Instantly parses dates, normalizes labels, and recalculates shift priorities.</p>
+    </div>
+  </div>
+
+  <!-- Sticky Frosted Top Navigation -->
   <header class="masthead">
     <div class="wrap header-row">
-      <div>
-        <h1>City 311 Dashboard</h1>
-        <p id="source-name">NYC service requests</p>
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect width="40" height="40" rx="11" fill="url(#logoGrad)"/>
+            <rect x="0.75" y="0.75" width="38.5" height="38.5" rx="10.25" stroke="white" stroke-opacity="0.28" stroke-width="1.5"/>
+            <path d="M9 22.5H14L17 14L21.5 26.5L25 18.5L27.5 22.5H31" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="31" cy="22.5" r="2.2" fill="#7BF1DF"/>
+            <defs>
+              <linearGradient id="logoGrad" x1="2" y1="2" x2="38" y2="38" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#0F4C5C"/>
+                <stop offset="1" stop-color="#228B88"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title-row">
+            <h1>CivicPulse <span>311</span></h1>
+            <span class="live-pill">Operations Triage</span>
+          </div>
+          <p id="source-name">NYC service requests</p>
+        </div>
       </div>
+
       <div class="header-actions">
-        <button id="export-csv" type="button" class="secondary-btn">Export filtered CSV</button>
-        <label for="upload" class="file-button">
+        <button id="theme-toggle" type="button" class="icon-btn" title="Switch light / dark theme" aria-label="Switch theme">
+          <span id="theme-icon">☾</span>
+        </button>
+        <button id="copy-handoff" type="button" class="glass-btn">Copy shift handoff</button>
+        <button id="export-csv" type="button" class="glass-btn">Export CSV</button>
+        <label for="upload" class="primary-btn file-button">
           Open CSV
           <input id="upload" type="file" accept=".csv,text/csv">
         </label>
@@ -25,96 +72,149 @@
   </header>
 
   <main class="wrap">
-    <!-- Ask the Sheet (Pure JS rule-based query bar, no external AI API) -->
-    <section class="panel ask-panel" aria-label="Ask the sheet">
+    <!-- Ask the Sheet Command Bar (Pure JS, Zero External AI API) -->
+    <section class="glass panel ask-panel" aria-label="Ask the sheet">
       <form id="ask-form" class="ask-row">
+        <span class="ask-icon" aria-hidden="true">/</span>
         <label for="ask-input" class="sr-only">Ask the sheet</label>
-        <input id="ask-input" type="text" placeholder='Ask the sheet without dropdowns — e.g. "open HPD in Brooklyn", "oldest Queens", "closed noise"' autocomplete="off">
+        <input id="ask-input" type="text" placeholder='Press / to ask the sheet — e.g. "open HPD in Brooklyn", "oldest Queens", "closed noise"' autocomplete="off">
         <button type="submit" class="primary-btn">Run query</button>
       </form>
       <div class="ask-meta">
         <div class="chip-group">
-          <span>Try:</span>
+          <span class="chip-label">Quick views:</span>
           <button type="button" class="ask-chip" data-query="open HPD">Open HPD</button>
           <button type="button" class="ask-chip" data-query="oldest open">Oldest open cases</button>
           <button type="button" class="ask-chip" data-query="Brooklyn">Brooklyn only</button>
-          <button type="button" class="ask-chip" data-query="reset">Reset all</button>
+          <button type="button" class="ask-chip" data-query="reset">Reset view</button>
         </div>
         <span id="ask-feedback" role="status"></span>
       </div>
     </section>
 
-    <!-- Morning Shift Brief -->
+    <!-- Morning Shift Triage Brief (3 Priority Signals) -->
     <section class="brief-grid" aria-label="Morning shift triage brief">
-      <article class="panel brief-card brief-volume">
-        <div class="brief-tag">Morning Shift · Volume Hotspot</div>
+      <article class="glass panel brief-card brief-volume">
+        <div class="brief-top">
+          <span class="brief-badge badge-teal">Volume Hotspot</span>
+          <span class="brief-hint">Highest cluster</span>
+        </div>
         <h2 id="brief-hotspot-title">Analyzing extract…</h2>
         <p id="brief-hotspot-desc">Loading highest-concentration borough and recurring issue.</p>
-        <button id="brief-hotspot-btn" type="button" class="brief-btn">Inspect hotspot records →</button>
+        <button id="brief-hotspot-btn" type="button" class="brief-btn">Inspect hotspot →</button>
       </article>
-      <article class="panel brief-card brief-aging">
-        <div class="brief-tag">Morning Shift · Oldest Unresolved Desk</div>
+
+      <article class="glass panel brief-card brief-aging">
+        <div class="brief-top">
+          <span class="brief-badge badge-amber">Oldest Open Desk</span>
+          <span class="brief-hint">Backlog risk</span>
+        </div>
         <h2 id="brief-aging-title">Analyzing open backlog…</h2>
         <p id="brief-aging-desc">Checking agencies with unresolved cases still open.</p>
-        <button id="brief-aging-btn" type="button" class="brief-btn">Inspect aging open cases →</button>
+        <button id="brief-aging-btn" type="button" class="brief-btn">Inspect aging cases →</button>
+      </article>
+
+      <article class="glass panel brief-card brief-surge">
+        <div class="brief-top">
+          <span class="brief-badge badge-blue">Fastest-Rising Surge</span>
+          <span class="brief-hint">Early vs later days</span>
+        </div>
+        <h2 id="brief-surge-title">Checking trend surges…</h2>
+        <p id="brief-surge-desc">Comparing early vs later extract windows for sudden jumps.</p>
+        <button id="brief-surge-btn" type="button" class="brief-btn">Inspect surge →</button>
       </article>
     </section>
 
-    <!-- Dropdown Filters -->
-    <form id="filters" aria-label="Request filters">
-      <label>Borough<select id="borough"></select></label>
-      <label>Problem<select id="problem"></select></label>
-      <label>Agency<select id="agency"></select></label>
-      <label>Status
-        <select id="status-filter">
-          <option value="">All statuses</option>
-          <option value="open">Open / Unresolved only</option>
-          <option value="closed">Closed only</option>
-        </select>
-      </label>
-      <label>Date<select id="day-filter"></select></label>
-      <button type="reset">Clear filters</button>
-    </form>
+    <!-- Structured Filters -->
+    <section class="glass panel filter-panel">
+      <form id="filters" aria-label="Request filters">
+        <label>Borough<select id="borough"></select></label>
+        <label>Problem<select id="problem"></select></label>
+        <label>Agency<select id="agency"></select></label>
+        <label>Status
+          <select id="status-filter">
+            <option value="">All statuses</option>
+            <option value="open">Open / Unresolved only</option>
+            <option value="closed">Closed only</option>
+          </select>
+        </label>
+        <label>Date<select id="day-filter"></select></label>
+        <button type="reset" class="ghost-btn">Clear all</button>
+      </form>
+      <div class="filter-footer">
+        <div id="active-pills" class="active-pills" aria-live="polite"></div>
+        <p id="status" role="status">Loading the request sample…</p>
+      </div>
+    </section>
 
-    <p id="status" role="status">Loading the request sample…</p>
-
-    <!-- 4 KPI Cards -->
+    <!-- 4 Glass KPI Cards -->
     <section class="totals" aria-label="Request figures">
-      <article>
-        <span>Matching requests</span>
+      <article class="glass kpi-card">
+        <span class="kpi-label">Matching requests</span>
         <strong id="count">—</strong>
         <small id="count-sub">Within current view</small>
       </article>
-      <article>
-        <span>Still open (unresolved)</span>
+      <article class="glass kpi-card kpi-warn">
+        <span class="kpi-label">Still open (unresolved)</span>
         <strong id="open-count">—</strong>
         <small id="open-sub">Blank closed date</small>
       </article>
-      <article>
-        <span>Avg close time (closed)</span>
+      <article class="glass kpi-card">
+        <span class="kpi-label">Avg close time</span>
         <strong id="elapsed">—</strong>
-        <small id="elapsed-sub">Excludes open requests</small>
+        <small id="elapsed-sub">Closed requests only</small>
       </article>
-      <article>
-        <span>Median close time</span>
+      <article class="glass kpi-card">
+        <span class="kpi-label">Median close time</span>
         <strong id="median-elapsed">—</strong>
         <small id="median-sub">50th percentile</small>
       </article>
     </section>
 
-    <!-- Primary Charts -->
+    <!-- Interactive Borough Problem Map + Resolution Speed (SLA) -->
+    <div class="map-sla-grid">
+      <section class="glass panel map-panel" aria-label="Interactive borough problem map">
+        <div class="panel-head">
+          <div>
+            <h2>Interactive problem map</h2>
+            <span class="hint">Tap any borough to filter · Borough-level extract (no GPS coordinates)</span>
+          </div>
+          <div class="segmented" role="group" aria-label="Map heat mode">
+            <button id="map-mode-volume" type="button" class="seg-btn is-selected">Volume heat</button>
+            <button id="map-mode-open" type="button" class="seg-btn">Open risk</button>
+          </div>
+        </div>
+        <div id="borough-map" class="map-stage"></div>
+        <div id="map-inspector" class="map-inspector">
+          Hover or tap a borough on the map to inspect its problem mix and backlog.
+        </div>
+      </section>
+
+      <section class="glass panel sla-panel" aria-label="Resolution speed breakdown">
+        <div class="panel-head">
+          <div>
+            <h2>Resolution speed (SLA buckets)</h2>
+            <span class="hint">Closed requests grouped by turnaround time</span>
+          </div>
+        </div>
+        <div id="sla-chart"></div>
+      </section>
+    </div>
+
+    <!-- Primary Charts Row -->
     <div class="charts">
-      <section class="panel">
+      <section class="glass panel">
         <div class="panel-head">
           <h2>Requests by borough</h2>
-          <span class="hint">Click a bar to filter · Zero-based scale</span>
+          <span class="hint">Click bar to filter · Zero-based scale</span>
         </div>
         <div id="borough-chart"></div>
       </section>
-      <section class="panel">
+
+      <section class="glass panel">
         <div class="panel-head">
           <h2>Requests by day</h2>
-          <span class="hint">Click a date bar to filter</span>
+          <span class="hint">Click date bar to filter</span>
         </div>
         <p id="day-callout" class="callout"></p>
         <div id="day-chart"></div>
@@ -123,10 +223,10 @@
 
     <!-- Aging Open Desks + Fair 2-Borough Comparison -->
     <div class="charts">
-      <section class="panel">
+      <section class="glass panel">
         <div class="panel-head">
           <h2>Open backlog aging by desk</h2>
-          <span class="hint">Click an agency to inspect open cases</span>
+          <span class="hint">Click agency to inspect open cases</span>
         </div>
         <div class="legend">
           <span><i class="dot dot-fresh"></i>&lt; 24h</span>
@@ -136,10 +236,10 @@
         <div id="agency-chart"></div>
       </section>
 
-      <section class="panel">
+      <section class="glass panel">
         <div class="panel-head">
-          <h2>Fair borough comparison (same scale)</h2>
-          <span class="hint">Side-by-side volume &amp; backlog</span>
+          <h2>Fair borough comparison</h2>
+          <span class="hint">Same scale · Volume &amp; backlog</span>
         </div>
         <div class="compare-controls">
           <label>Borough A<select id="compare-a"></select></label>
@@ -149,16 +249,44 @@
       </section>
     </div>
 
-    <!-- Request Log Table -->
-    <section class="panel request-panel">
-      <div class="table-heading">
-        <h2>Request log (Traceable records)</h2>
-        <span id="page-label"></span>
+    <!-- Recurring Issues Across Days -->
+    <section class="glass panel recurring-panel" aria-label="Recurring issues across days">
+      <div class="panel-head">
+        <h2>Recurring issues across days (same borough &amp; problem)</h2>
+        <span class="hint">Persistent local clusters · Click Inspect to trace records</span>
       </div>
-      <div class="table-scroll" tabindex="0" aria-label="Request log table">
+      <div class="table-scroll">
         <table>
           <thead><tr>
-            <th scope="col">Request</th>
+            <th scope="col">Borough</th>
+            <th scope="col">Problem (normalized)</th>
+            <th scope="col">Days appeared</th>
+            <th scope="col">Total</th>
+            <th scope="col">Still open</th>
+            <th scope="col">Action</th>
+          </tr></thead>
+          <tbody id="recurring-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Traceable Request Log Table -->
+    <section class="glass panel request-panel">
+      <div class="table-heading">
+        <div>
+          <h2>Request log</h2>
+          <span class="hint">Click any row to open full case dossier</span>
+        </div>
+        <div class="table-tools">
+          <input id="table-search" type="search" placeholder="Search ID, problem, agency…" aria-label="Search within filtered table">
+          <span id="page-label" class="page-label"></span>
+        </div>
+      </div>
+
+      <div class="table-scroll" tabindex="0" aria-label="Request log table">
+        <table class="interactive-table">
+          <thead><tr>
+            <th scope="col">Request ID</th>
             <th scope="col" aria-sort="descending"><button type="button" data-sort="createdStamp">Created</button></th>
             <th scope="col"><button type="button" data-sort="problem">Problem</button></th>
             <th scope="col"><button type="button" data-sort="borough">Borough</button></th>
@@ -169,19 +297,40 @@
           <tbody id="requests"></tbody>
         </table>
       </div>
+
       <nav class="pager" aria-label="Request pages">
-        <button id="prev" type="button">Previous</button>
-        <button id="next" type="button">Next</button>
+        <button id="prev" type="button" class="ghost-btn">← Previous</button>
+        <button id="next" type="button" class="ghost-btn">Next →</button>
       </nav>
     </section>
 
-    <!-- Data Scope & Limitations -->
-    <footer class="scope-footer">
-      <div>
-        <strong>Sample scope &amp; limits:</strong> Default extract covers the first 2,000 requests from four August dates (4, 12, 21, 30 Aug) without street coordinates; open-case age is measured up to the latest timestamp in the loaded file.
+    <!-- Dynamic Extract Scope & Limitations -->
+    <footer class="glass scope-footer">
+      <div id="scope-text">
+        <strong>Extract scope &amp; limits:</strong> Loading extract metadata…
       </div>
-      <a href="DATA_SOURCE.md">Data source details</a>
+      <a href="DATA_SOURCE.md">Data source details →</a>
     </footer>
   </main>
+
+  <!-- Slide-Over Request Dossier Drawer -->
+  <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
+  <aside id="case-drawer" class="case-drawer glass" aria-label="Request details" hidden>
+    <div class="drawer-head">
+      <div>
+        <span class="brief-hint">Traceable 311 Record</span>
+        <h2 id="drawer-id">Request #—</h2>
+      </div>
+      <button id="drawer-close" type="button" class="icon-btn" aria-label="Close details">✕</button>
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+    <div class="drawer-actions">
+      <button id="drawer-similar" type="button" class="primary-btn">Filter similar cases</button>
+      <button id="drawer-copy" type="button" class="ghost-btn">Copy case note</button>
+    </div>
+  </aside>
+
+  <!-- Floating Glass Toast -->
+  <div id="toast" class="toast glass" role="status" aria-live="polite" hidden></div>
 </body>
 </html>
